@@ -1,0 +1,6 @@
+{
+  "name": "healthy budget",
+  "description": "A smart and healthy expense tracker with calendar view, multiple budget management, tag filtering, and clean natural design.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
