@@ -31,15 +31,22 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = NaturalPrimaryContainer,
-    onPrimary = NaturalOnPrimaryContainer,
-    primaryContainer = NaturalPrimary,
-    secondary = NaturalSecondaryContainer,
-    tertiary = NaturalTertiaryContainer,
-    background = Color(0xFF23221E),
-    onBackground = Color(0xFFECEADF),
-    surface = Color(0xFF2D2C27),
-    onSurface = Color(0xFFECEADF)
+    primary = Color(0xFF81C784),               // Emerald Mint
+    onPrimary = Color(0xFF0F3818),
+    primaryContainer = Color(0xFF1E3A2B),       // Deep Forest
+    onPrimaryContainer = Color(0xFFA5D6A7),
+    secondary = Color(0xFF80CBC4),             // Soft Turquoise Teal
+    onSecondary = Color(0xFF003732),
+    secondaryContainer = Color(0xFF004D40),
+    tertiary = Color(0xFFFFD54F),               // Warm Amber Gold
+    onTertiary = Color(0xFF3E2723),
+    tertiaryContainer = Color(0xFF4A3B00),
+    background = Color(0xFF12181B),             // Deep Obsidian Slate
+    onBackground = Color(0xFFECEFF1),
+    surface = Color(0xFF1E252B),                // Sleek Midnight Surface
+    onSurface = Color(0xFFECEFF1),
+    surfaceVariant = Color(0xFF283038),         // Soft Slate Card Variant
+    onSurfaceVariant = Color(0xFFCFD8DC)
 )
 
 @Composable

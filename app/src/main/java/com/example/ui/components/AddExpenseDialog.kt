@@ -54,6 +54,9 @@ import com.example.ui.theme.KidsGreen
 import com.example.ui.theme.KidsOrange
 import com.example.ui.theme.KidsPink
 import com.example.ui.theme.TagColors
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import com.example.ui.BudgetCategory
 import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,6 +67,8 @@ fun AddExpenseDialog(
     selectedDate: LocalDate,
     isEditing: Boolean = false,
     availableTags: List<String> = emptyList(),
+    budgetCategories: List<BudgetCategory> = emptyList(),
+    initialCategoryId: String? = null,
     onOpenCalculator: () -> Unit,
     onRemoveTagFromAvailable: (String) -> Unit = {},
     onSaveExpense: (amount: Double, note: String, date: LocalDate, tags: List<String>) -> Unit,
@@ -72,6 +77,13 @@ fun AddExpenseDialog(
     val amountTextState = remember { mutableStateOf(initialAmount) }
     var amountText by amountTextState
     var noteText by remember { mutableStateOf(initialNote) }
+
+    // Selected category or subcategory state
+    var selectedCategoryId by remember {
+        mutableStateOf(
+            initialCategoryId ?: budgetCategories.firstOrNull()?.id
+        )
+    }
 
     Dialog(onDismissRequest = onDismissRequest) {
         Card(
@@ -97,7 +109,7 @@ fun AddExpenseDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isEditing) "খরচ এডিট করো ✏️" else "+ খরচ যোগ করো 🪙",
+                        text = if (isEditing) "খরচ এডিট করো ✏️" else "খরচ যোগ করো 🪙",
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
@@ -113,7 +125,62 @@ fun AddExpenseDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Category / Subcategory Picker
+                if (budgetCategories.isNotEmpty()) {
+                    Text(
+                        text = "ক্যাটাগরি / সাব-ক্যাটাগরি নির্বাচন করুন:",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        budgetCategories.forEach { cat ->
+                            val isSelected = selectedCategoryId == cat.id
+                            val isSub = cat.isSubcategory
+                            val badgeColor = if (isSub) parseColorSafely(cat.colorHex ?: "#4CAF50") else MaterialTheme.colorScheme.primary
+
+                            Surface(
+                                onClick = { selectedCategoryId = cat.id },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSelected) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.testTag("category_chip_${cat.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    if (isSub) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(badgeColor)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = if (isSub) "↳ ${cat.name}" else cat.name,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 13.sp
+                                        ),
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
                 // Amount Field + Calculator Button
                 Text(
@@ -164,7 +231,7 @@ fun AddExpenseDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Note Field
                 Text(
@@ -190,25 +257,29 @@ fun AddExpenseDialog(
                         .testTag("expense_note_input")
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // Save Button
                 Button(
                     onClick = {
                         val amount = amountText.toDoubleOrNull() ?: 0.0
                         if (amount > 0) {
+                            val selectedTags = mutableListOf<String>()
+                            if (selectedCategoryId != null) {
+                                selectedTags.add("cat_$selectedCategoryId")
+                            }
                             onSaveExpense(
                                 amount,
                                 noteText,
                                 selectedDate,
-                                emptyList()
+                                selectedTags
                             )
                             onDismissRequest()
                         }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(50.dp)
                         .testTag("save_expense_button"),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -220,7 +291,7 @@ fun AddExpenseDialog(
                         text = if (isEditing) "আপডেট করো 💾" else "সংরক্ষণ করো 💾",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
+                            fontSize = 17.sp
                         )
                     )
                 }

@@ -181,6 +181,11 @@ fun CalendarDayItem(
     dayState: CalendarDayState,
     onDateClick: () -> Unit
 ) {
+    if (!dayState.isCurrentMonth) {
+        Box(modifier = Modifier.fillMaxWidth())
+        return
+    }
+
     val dayNumberBengali = convertToBengaliDigits(dayState.date.dayOfMonth.toString())
 
     val backgroundColor = when {
@@ -191,7 +196,6 @@ fun CalendarDayItem(
 
     val textColor = when {
         dayState.isSelected -> Color.White
-        !dayState.isCurrentMonth -> Color.LightGray
         dayState.isToday -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -220,6 +224,23 @@ fun CalendarDayItem(
                 color = textColor,
                 textAlign = TextAlign.Center
             )
+
+            if (dayState.subcategoryColors.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    dayState.subcategoryColors.take(4).forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(parseColorSafely(hex))
+                        )
+                    }
+                }
+            }
 
             if (dayState.totalSpent > 0) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -270,4 +291,12 @@ fun convertToBengaliDigits(input: String): String {
         result = result.replace(englishDigits[i], bengaliDigits[i])
     }
     return result
+}
+
+fun parseColorSafely(colorHex: String): Color {
+    return try {
+        Color(android.graphics.Color.parseColor(colorHex))
+    } catch (e: Exception) {
+        KidsGreen
+    }
 }

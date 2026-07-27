@@ -28,7 +28,8 @@ data class CalendarDayState(
     val isCurrentMonth: Boolean,
     val isToday: Boolean,
     val totalSpent: Double,
-    val isSelected: Boolean
+    val isSelected: Boolean,
+    val subcategoryColors: List<String> = emptyList()
 )
 
 data class TagSummary(
@@ -40,8 +41,12 @@ data class TagSummary(
 data class BudgetCategory(
     val id: String,
     val name: String,
-    val amount: Double
-)
+    val amount: Double,
+    val parentId: String? = null,
+    val colorHex: String? = null
+) {
+    val isSubcategory: Boolean get() = !parentId.isNullOrBlank()
+}
 
 data class CalculatorState(
     val expression: String = "",
@@ -72,7 +77,9 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
                         BudgetCategory(
                             id = obj.getString("id"),
                             name = obj.getString("name"),
-                            amount = obj.getDouble("amount")
+                            amount = obj.getDouble("amount"),
+                            parentId = if (obj.has("parentId") && !obj.isNull("parentId")) obj.getString("parentId") else null,
+                            colorHex = if (obj.has("colorHex") && !obj.isNull("colorHex")) obj.getString("colorHex") else null
                         )
                     )
                 }
@@ -84,7 +91,9 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         return listOf(
             BudgetCategory("1", "সাধারণ খরচ (General)", 1000.0),
             BudgetCategory("2", "টিফিন ও স্ন্যাক্স", 500.0),
-            BudgetCategory("3", "বই ও পেন্সিল", 300.0)
+            BudgetCategory("2_1", "বিস্কুট ও জুস", 200.0, parentId = "2", colorHex = "#4CAF50"),
+            BudgetCategory("3", "বই ও পেন্সিল", 300.0),
+            BudgetCategory("3_1", "খাতা ও পেন্সিল বক্স", 150.0, parentId = "3", colorHex = "#9C27B0")
         )
     }
 
@@ -96,6 +105,8 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
                 obj.put("id", cat.id)
                 obj.put("name", cat.name)
                 obj.put("amount", cat.amount)
+                if (cat.parentId != null) obj.put("parentId", cat.parentId)
+                if (cat.colorHex != null) obj.put("colorHex", cat.colorHex)
                 array.put(obj)
             }
             prefs.edit().putString("budget_categories_json", array.toString()).apply()
@@ -190,10 +201,18 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         if (catId == "all" || activeCategory == null) {
             expenses
         } else {
+            val childCategories = categories.filter { it.parentId == activeCategory.id }
+            val childIds = childCategories.map { it.id }.toSet()
+            val childNames = childCategories.map { it.name }.toSet()
+
             expenses.filter { exp ->
-                exp.getTagsList().contains(activeCategory.name) ||
-                exp.getTagsList().contains("cat_${activeCategory.id}") ||
-                exp.getTagsList().contains(activeCategory.id)
+                val tags = exp.getTagsList()
+                val matchesActive = tags.contains(activeCategory.name) ||
+                        tags.contains("cat_${activeCategory.id}") ||
+                        tags.contains(activeCategory.id)
+                val matchesChild = childIds.any { id -> tags.contains("cat_$id") || tags.contains(id) } ||
+                        childNames.any { name -> tags.contains(name) }
+                matchesActive || matchesChild
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -226,7 +245,7 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         }.sumOf { it.amount }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
-    // Past Budget Overflow for active category
+    // Past Budget Overflow for active category (Optimized with O(N) map grouping)
     val overflowFromPreviousDays: StateFlow<Double> = combine(
         activeCategoryExpenses,
         monthlyBudgetAmount,
@@ -241,41 +260,76 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         val dayOfMonth = today.dayOfMonth
         if (dayOfMonth <= 1) return@combine 0.0
 
-        // Spent prior to today in current month
-        val spentBeforeToday = expenses.filter {
-            val expDate = Instant.ofEpochMilli(it.dateMillis)
+        val expensesByDate = mutableMapOf<LocalDate, Double>()
+        for (expense in expenses) {
+            val date = Instant.ofEpochMilli(expense.dateMillis)
                 .atZone(ZoneId.systemDefault())
                 .toLocalDate()
-            expDate.isBefore(today) && expDate.month == ym.month && expDate.year == ym.year
-        }.sumOf { it.amount }
+            expensesByDate[date] = (expensesByDate[date] ?: 0.0) + expense.amount
+        }
 
-        val expectedBudgetBeforeToday = (dayOfMonth - 1) * dailyBudget
-        (spentBeforeToday - expectedBudgetBeforeToday).coerceAtLeast(0.0)
+        var carryover = 0.0
+        for (d in 1 until dayOfMonth) {
+            val dateToCheck = ym.atDay(d)
+            val spentOnDay = expensesByDate[dateToCheck] ?: 0.0
+
+            val totalEffective = spentOnDay + carryover
+            if (totalEffective > dailyBudget) {
+                carryover = totalEffective - dailyBudget
+            } else {
+                carryover = 0.0
+            }
+        }
+
+        carryover
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
-    // Calendar grid days (Filtered by active selected box category)
+    // Calendar grid days (Filtered by active category, with subcategory badge colors & O(N) pre-grouping)
     val calendarDays: StateFlow<List<CalendarDayState>> = combine(
         _selectedYearMonth,
         activeCategoryExpenses,
-        _selectedDate
-    ) { ym, expenses, selected ->
+        _selectedDate,
+        _budgetCategories
+    ) { ym, expenses, selected, categories ->
         val today = LocalDate.now()
         val firstDayOfMonth = ym.atDay(1)
-        val dayOfWeek = firstDayOfMonth.dayOfWeek.value % 7 // Sunday = 0 or Monday start
+        val dayOfWeek = firstDayOfMonth.dayOfWeek.value % 7 // Sunday = 0
         val startDate = firstDayOfMonth.minusDays(dayOfWeek.toLong())
 
-        val days = mutableListOf<CalendarDayState>()
-        for (i in 0 until 42) { // 6 weeks grid
+        // Fast O(N) grouping by LocalDate
+        val expensesByDate = mutableMapOf<LocalDate, MutableList<ExpenseEntity>>()
+        for (expense in expenses) {
+            val date = Instant.ofEpochMilli(expense.dateMillis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+            expensesByDate.getOrPut(date) { mutableListOf() }.add(expense)
+        }
+
+        val days = ArrayList<CalendarDayState>(42)
+        for (i in 0 until 42) {
             val date = startDate.plusDays(i.toLong())
             val isCurrentMonth = date.month == ym.month
-            
-            // Calculate total spent for this date
-            val spentForDay = expenses.filter {
-                val expenseDate = Instant.ofEpochMilli(it.dateMillis)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-                expenseDate == date
-            }.sumOf { it.amount }
+            val dayExpenses = expensesByDate[date] ?: emptyList()
+            val spentForDay = dayExpenses.sumOf { it.amount }
+
+            // Extract distinct subcategory colors for this date
+            val colorsForDay = mutableListOf<String>()
+            if (dayExpenses.isNotEmpty()) {
+                dayExpenses.forEach { exp ->
+                    val tags = exp.getTagsList()
+                    tags.forEach { tag ->
+                        val matchingCat = categories.find { 
+                            it.name == tag || "cat_${it.id}" == tag || it.id == tag 
+                        }
+                        if (matchingCat != null && matchingCat.isSubcategory) {
+                            val hex = matchingCat.colorHex ?: "#4CAF50"
+                            if (!colorsForDay.contains(hex)) {
+                                colorsForDay.add(hex)
+                            }
+                        }
+                    }
+                }
+            }
 
             days.add(
                 CalendarDayState(
@@ -283,7 +337,8 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
                     isCurrentMonth = isCurrentMonth,
                     isToday = date == today,
                     totalSpent = spentForDay,
-                    isSelected = selected == date
+                    isSelected = selected == date,
+                    subcategoryColors = colorsForDay
                 )
             )
         }
@@ -335,32 +390,36 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun addBudgetCategory(name: String, amount: Double) {
+    fun addBudgetCategory(name: String, amount: Double, parentId: String? = null, colorHex: String? = null) {
         if (name.isBlank() || amount <= 0) return
         val newCategory = BudgetCategory(
             id = System.currentTimeMillis().toString(),
-            name = name,
-            amount = amount
+            name = name.trim(),
+            amount = amount,
+            parentId = parentId,
+            colorHex = colorHex
         )
         val updated = _budgetCategories.value + newCategory
         _budgetCategories.value = updated
         saveBudgetCategories(updated)
     }
 
-    fun updateBudgetCategory(id: String, name: String, amount: Double) {
+    fun updateBudgetCategory(id: String, name: String, amount: Double, parentId: String? = null, colorHex: String? = null) {
         if (name.isBlank() || amount <= 0) return
         val updated = _budgetCategories.value.map { cat ->
-            if (cat.id == id) cat.copy(name = name, amount = amount) else cat
+            if (cat.id == id) cat.copy(name = name.trim(), amount = amount, parentId = parentId, colorHex = colorHex ?: cat.colorHex) else cat
         }
         _budgetCategories.value = updated
         saveBudgetCategories(updated)
     }
 
     fun removeBudgetCategory(id: String) {
-        if (_budgetCategories.value.size > 1) {
-            val updated = _budgetCategories.value.filter { it.id != id }
-            _budgetCategories.value = updated
-            saveBudgetCategories(updated)
+        val current = _budgetCategories.value
+        val updated = current.filter { it.id != id && it.parentId != id }
+        _budgetCategories.value = updated
+        saveBudgetCategories(updated)
+        if (_selectedCategoryId.value == id) {
+            _selectedCategoryId.value = "all"
         }
     }
 
@@ -422,15 +481,40 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             val millis = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val catId = _selectedCategoryId.value
-            val activeCategory = _budgetCategories.value.find { it.id == catId }
+            val categories = _budgetCategories.value
             
             val finalTags = tags.toMutableList()
-            if (activeCategory != null && catId != "all") {
-                if (!finalTags.contains(activeCategory.name)) {
-                    finalTags.add(activeCategory.name)
+
+            // If explicit category tags were passed, expand subcategory parent tags
+            val passedCategoryIds = categories.filter { cat ->
+                finalTags.contains(cat.name) || finalTags.contains("cat_${cat.id}") || finalTags.contains(cat.id)
+            }
+
+            if (passedCategoryIds.isNotEmpty()) {
+                passedCategoryIds.forEach { cat ->
+                    if (!finalTags.contains(cat.name)) finalTags.add(cat.name)
+                    if (!finalTags.contains("cat_${cat.id}")) finalTags.add("cat_${cat.id}")
+                    if (cat.isSubcategory) {
+                        val parent = categories.find { it.id == cat.parentId }
+                        if (parent != null) {
+                            if (!finalTags.contains(parent.name)) finalTags.add(parent.name)
+                            if (!finalTags.contains("cat_${parent.id}")) finalTags.add("cat_${parent.id}")
+                        }
+                    }
                 }
-                if (!finalTags.contains("cat_${activeCategory.id}")) {
-                    finalTags.add("cat_${activeCategory.id}")
+            } else {
+                // Fallback to active box category if no tag was passed
+                val activeCategory = categories.find { it.id == catId }
+                if (activeCategory != null && catId != "all") {
+                    if (!finalTags.contains(activeCategory.name)) finalTags.add(activeCategory.name)
+                    if (!finalTags.contains("cat_${activeCategory.id}")) finalTags.add("cat_${activeCategory.id}")
+                    if (activeCategory.isSubcategory) {
+                        val parent = categories.find { it.id == activeCategory.parentId }
+                        if (parent != null) {
+                            if (!finalTags.contains(parent.name)) finalTags.add(parent.name)
+                            if (!finalTags.contains("cat_${parent.id}")) finalTags.add("cat_${parent.id}")
+                        }
+                    }
                 }
             }
 

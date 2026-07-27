@@ -87,6 +87,7 @@ fun HomeScreen(
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsStateWithLifecycle()
     val boxTitle by viewModel.boxTitle.collectAsStateWithLifecycle()
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
+    val monthlyExpenses by viewModel.monthlyExpenses.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
@@ -212,6 +213,7 @@ fun HomeScreen(
                     todaySpent = todaySpent,
                     overflowFromPreviousDays = overflowFromPreviousDays,
                     budgetCategories = budgetCategories,
+                    monthlyExpenses = monthlyExpenses,
                     selectedCategoryId = selectedCategoryId,
                     onSelectCategory = { catId -> viewModel.selectCategory(catId) },
                     selectedYearMonth = selectedYearMonth,
@@ -315,6 +317,8 @@ fun HomeScreen(
         AddExpenseDialog(
             initialAmount = initialAmountForDialog,
             selectedDate = selectedDate ?: LocalDate.now(),
+            budgetCategories = budgetCategories,
+            initialCategoryId = if (selectedCategoryId != "all") selectedCategoryId else null,
             onOpenCalculator = {
                 calculatorTarget = "EXPENSE"
                 showCalculatorSheet = true
@@ -342,11 +346,13 @@ fun HomeScreen(
             initialNote = expenseToEdit.note,
             selectedDate = expDate,
             isEditing = true,
+            budgetCategories = budgetCategories,
+            initialCategoryId = if (selectedCategoryId != "all") selectedCategoryId else null,
             onOpenCalculator = {
                 calculatorTarget = "EXPENSE"
                 showCalculatorSheet = true
             },
-            onSaveExpense = { amount, note, date, _ ->
+            onSaveExpense = { amount, note, date, tags ->
                 viewModel.updateExpense(expenseToEdit, amount, note, date)
             },
             onDismissRequest = { editingExpense = null }
@@ -356,8 +362,8 @@ fun HomeScreen(
     if (showBudgetDialog) {
         SetBudgetDialog(
             budgetCategories = budgetCategories,
-            onAddCategory = { name, amount -> viewModel.addBudgetCategory(name, amount) },
-            onEditCategory = { id, name, amount -> viewModel.updateBudgetCategory(id, name, amount) },
+            onAddCategory = { name, amount, parentId, colorHex -> viewModel.addBudgetCategory(name, amount, parentId, colorHex) },
+            onEditCategory = { id, name, amount, parentId, colorHex -> viewModel.updateBudgetCategory(id, name, amount, parentId, colorHex) },
             onRemoveCategory = { id -> viewModel.removeBudgetCategory(id) },
             onMoveCategoryUp = { id -> viewModel.moveBudgetCategoryUp(id) },
             onMoveCategoryDown = { id -> viewModel.moveBudgetCategoryDown(id) },

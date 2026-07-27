@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,10 +51,72 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ExpenseEntity
 import com.example.ui.BudgetCategory
 import com.example.ui.theme.KidsGreen
 import com.example.ui.theme.KidsPink
 import java.time.YearMonth
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+private fun getSpentForSubCategory(subCat: BudgetCategory, expenses: List<ExpenseEntity>): Double {
+    return expenses.filter { exp ->
+        val tags = exp.getTagsList()
+        tags.contains("cat_${subCat.id}") || tags.contains(subCat.id) || tags.contains(subCat.name)
+    }.sumOf { it.amount }
+}
+
+private fun getSpentForMainCategory(
+    mainCat: BudgetCategory,
+    allCategories: List<BudgetCategory>,
+    expenses: List<ExpenseEntity>
+): Double {
+    val subCategories = allCategories.filter { it.parentId == mainCat.id }
+    val childIds = subCategories.map { "cat_${it.id}" }.toSet() + subCategories.map { it.id }.toSet()
+    val childNames = subCategories.map { it.name }.toSet()
+
+    return expenses.filter { exp ->
+        val tags = exp.getTagsList()
+        val matchesMain = tags.contains("cat_${mainCat.id}") ||
+                tags.contains(mainCat.id) ||
+                tags.contains(mainCat.name)
+        val matchesSub = childIds.any { id -> tags.contains(id) } ||
+                childNames.any { name -> tags.contains(name) }
+        matchesMain && !matchesSub
+    }.sumOf { it.amount }
+}
+
+private fun getTodaySpentForMainCategory(
+    mainCat: BudgetCategory,
+    allCategories: List<BudgetCategory>,
+    expenses: List<ExpenseEntity>
+): Double {
+    val today = LocalDate.now()
+    val subCategories = allCategories.filter { it.parentId == mainCat.id }
+    val childIds = subCategories.map { "cat_${it.id}" }.toSet() + subCategories.map { it.id }.toSet()
+    val childNames = subCategories.map { it.name }.toSet()
+
+    return expenses.filter { exp ->
+        val expDate = try {
+            Instant.ofEpochMilli(exp.dateMillis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+        } catch (e: Exception) {
+            null
+        }
+        if (expDate != today) return@filter false
+
+        val tags = exp.getTagsList()
+        val matchesMain = tags.contains("cat_${mainCat.id}") ||
+                tags.contains(mainCat.id) ||
+                tags.contains(mainCat.name)
+        val matchesSub = childIds.any { id -> tags.contains(id) } ||
+                childNames.any { name -> tags.contains(name) }
+        matchesMain && !matchesSub
+    }.sumOf { it.amount }
+}
 
 @Composable
 fun BudgetBoxCard(
@@ -63,6 +126,7 @@ fun BudgetBoxCard(
     todaySpent: Double,
     overflowFromPreviousDays: Double = 0.0,
     budgetCategories: List<BudgetCategory>,
+    monthlyExpenses: List<ExpenseEntity> = emptyList(),
     selectedCategoryId: String = "1",
     onSelectCategory: (String) -> Unit = {},
     selectedYearMonth: YearMonth,
@@ -70,12 +134,24 @@ fun BudgetBoxCard(
     onUpdateBoxTitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val initialPage = remember(budgetCategories, selectedCategoryId) {
-        val index = budgetCategories.indexOfFirst { it.id == selectedCategoryId }
+    val mainCategories = remember(budgetCategories) {
+        budgetCategories.filter { !it.isSubcategory }
+    }
+
+    val sortedMainCategories = remember(mainCategories, budgetCategories, monthlyExpenses) {
+        val (exhausted, active) = mainCategories.partition { mainCat ->
+            val catSpent = getSpentForMainCategory(mainCat, budgetCategories, monthlyExpenses)
+            mainCat.amount > 0 && catSpent >= mainCat.amount
+        }
+        active + exhausted
+    }
+
+    val initialPage = remember(sortedMainCategories, selectedCategoryId) {
+        val index = sortedMainCategories.indexOfFirst { it.id == selectedCategoryId }
         if (index >= 0) index else 0
     }
 
-    val pageCount = budgetCategories.size + 1
+    val pageCount = sortedMainCategories.size + 1
     val pagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
         pageCount = { pageCount }
@@ -83,8 +159,8 @@ fun BudgetBoxCard(
 
     // Synchronize category filter when user swipes pages
     LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage < budgetCategories.size) {
-            val cat = budgetCategories[pagerState.currentPage]
+        if (pagerState.currentPage < sortedMainCategories.size) {
+            val cat = sortedMainCategories[pagerState.currentPage]
             if (cat.id != selectedCategoryId) {
                 onSelectCategory(cat.id)
             }
@@ -93,7 +169,7 @@ fun BudgetBoxCard(
 
     // Sync pager scroll if selected category changes externally
     LaunchedEffect(selectedCategoryId) {
-        val index = budgetCategories.indexOfFirst { it.id == selectedCategoryId }
+        val index = sortedMainCategories.indexOfFirst { it.id == selectedCategoryId }
         if (index >= 0 && index != pagerState.currentPage && index < pagerState.pageCount) {
             pagerState.animateScrollToPage(index)
         }
@@ -106,13 +182,49 @@ fun BudgetBoxCard(
             state = pagerState,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            if (page < budgetCategories.size) {
-                val cat = budgetCategories[page]
+            if (page < sortedMainCategories.size) {
+                val cat = sortedMainCategories[page]
+                val catSpent = getSpentForMainCategory(cat, budgetCategories, monthlyExpenses)
                 val currentDisplayBudget = cat.amount
+                val isExhausted = currentDisplayBudget > 0 && catSpent >= currentDisplayBudget
                 val rawDailyBudget = if (lengthOfMonth > 0) currentDisplayBudget / lengthOfMonth else 0.0
-                val effectiveDailyBudget = (rawDailyBudget - overflowFromPreviousDays).coerceAtLeast(0.0)
-                val remainingBudget = (currentDisplayBudget - totalSpent).coerceAtLeast(0.0)
-                val dailyUsagePercentage = if (effectiveDailyBudget > 0) (todaySpent / effectiveDailyBudget).coerceIn(0.0, 1.0).toFloat() else 1f
+                val catTodaySpent = getTodaySpentForMainCategory(cat, budgetCategories, monthlyExpenses)
+                val effectiveTodaySpent = catTodaySpent + overflowFromPreviousDays
+                val remainingBudget = (currentDisplayBudget - catSpent).coerceAtLeast(0.0)
+                val dailyUsagePercentage = if (rawDailyBudget > 0) (effectiveTodaySpent / rawDailyBudget).coerceIn(0.0, 1.0).toFloat() else 1f
+                val allSubCategories = remember(budgetCategories, cat) { budgetCategories.filter { it.parentId == cat.id } }
+                val visibleSubCategories = remember(allSubCategories, monthlyExpenses) {
+                    val today = LocalDate.now()
+                    allSubCategories.filter { sub ->
+                        val subExpenses = monthlyExpenses.filter { exp ->
+                            val tags = exp.getTagsList()
+                            tags.contains("cat_${sub.id}") || tags.contains(sub.id) || tags.contains(sub.name)
+                        }
+                        val subSpent = subExpenses.sumOf { it.amount }
+                        val subBudget = sub.amount
+                        val isExhausted = subBudget > 0 && subSpent >= subBudget
+
+                        if (!isExhausted) {
+                            true
+                        } else {
+                            val latestExpenseDate = subExpenses.mapNotNull { exp ->
+                                try {
+                                    Instant.ofEpochMilli(exp.dateMillis)
+                                        .atZone(ZoneId.systemDefault())
+                                        .toLocalDate()
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }.maxOrNull()
+
+                            if (latestExpenseDate != null && today.isAfter(latestExpenseDate)) {
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                    }
+                }
 
                 Card(
                     modifier = Modifier
@@ -124,167 +236,294 @@ fun BudgetBoxCard(
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        // Header Row with Editable Title
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Savings,
-                                    contentDescription = "Piggy Bank",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .padding(end = 4.dp)
-                                )
-                                Text(
-                                    text = "বক্স: ${cat.name}",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-
-                            IconButton(
-                                onClick = onEditBudgetClick,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("edit_budget_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit Budget",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Main Stats Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "মোট বাজেট",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.Gray
-                                )
-                                Text(
-                                    text = "৳ ${currentDisplayBudget.toInt()}",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "দৈনিক খরচ",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color(0xFFE53935)
-                                )
-                                Text(
-                                    text = "৳ ${todaySpent.toInt()}",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 18.sp
-                                    ),
-                                    color = Color(0xFFE53935)
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "অবশিষ্ট বাজেট",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.Gray
-                                )
-                                Text(
-                                    text = "৳ ${remainingBudget.toInt()}",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    ),
-                                    color = KidsGreen
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Daily Progress Label
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "আজকের বাজেট লিমিট:",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "৳ ${todaySpent.toInt()} / ৳ ${effectiveDailyBudget.toInt()}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = Color(0xFFE53935)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Daily Expense Progress Bar - Bright Red with contrast track
-                        LinearProgressIndicator(
-                            progress = { dailyUsagePercentage },
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp)),
-                            color = Color(0xFFE53935), // Red
-                            trackColor = Color.Black.copy(alpha = 0.08f)
-                        )
-
-                        // Overflow deduction notice if any
-                        if (overflowFromPreviousDays > 0) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFE53935).copy(alpha = 0.12f),
-                                modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            // Header Row with Editable Title
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "⚠️ পূর্বের ওভারফ্লো থেকে বিয়োগকৃত: -৳ ${overflowFromPreviousDays.toInt()}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    ),
-                                    color = Color(0xFFD32F2F),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (cat.isSubcategory) Icons.Default.SubdirectoryArrowRight else Icons.Default.Savings,
+                                        contentDescription = "Piggy Bank",
+                                        tint = if (cat.isSubcategory) parseColorSafely(cat.colorHex ?: "#4CAF50") else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .padding(end = 4.dp)
+                                    )
+                                    Text(
+                                        text = if (cat.isSubcategory) "${cat.name} 🏷️" else cat.name,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = onEditBudgetClick,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("edit_budget_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit Budget",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Main Stats Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "মোট বাজেট",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.Gray
+                                    )
+                                    Text(
+                                        text = "৳ ${currentDisplayBudget.toInt()}",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "দৈনিক খরচ",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color(0xFFE53935)
+                                    )
+                                    Text(
+                                        text = "৳ ${catTodaySpent.toInt()}",
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 18.sp
+                                        ),
+                                        color = Color(0xFFE53935)
+                                    )
+                                }
+
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "অবশিষ্ট বাজেট",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.Gray
+                                    )
+                                    Text(
+                                        text = "৳ ${remainingBudget.toInt()}",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = if (remainingBudget <= 0) Color(0xFFE53935) else KidsGreen
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Progress Bar Section: Main budget on left, sub-budgets on right if present
+                            if (visibleSubCategories.isEmpty()) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "আজকের বাজেট লিমিট:",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "৳ ${effectiveTodaySpent.toInt()} / ৳ ${rawDailyBudget.toInt()}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            ),
+                                            color = Color(0xFFE53935)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+
+                                    LinearProgressIndicator(
+                                        progress = { dailyUsagePercentage },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(5.dp)),
+                                        color = Color(0xFFE53935),
+                                        trackColor = Color.Black.copy(alpha = 0.08f)
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Main Budget Bar
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "আজকের বাজেট:",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.5.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "৳${effectiveTodaySpent.toInt()}/৳${rawDailyBudget.toInt()}",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.5.sp
+                                                ),
+                                                color = Color(0xFFE53935)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.height(3.dp))
+
+                                        LinearProgressIndicator(
+                                            progress = { dailyUsagePercentage },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(9.dp)
+                                                .clip(RoundedCornerShape(4.5.dp)),
+                                            color = Color(0xFFE53935),
+                                            trackColor = Color.Black.copy(alpha = 0.08f)
+                                        )
+                                    }
+
+                                    // Sub-budget Bar(s) on the Right
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        visibleSubCategories.forEach { sub ->
+                                            val subSpent = getSpentForSubCategory(sub, monthlyExpenses)
+                                            val subBudget = sub.amount
+                                            val subProgress = if (subBudget > 0) (subSpent / subBudget).coerceIn(0.0, 1.0).toFloat() else 0f
+                                            val barColor = parseColorSafely(sub.colorHex ?: "#4CAF50")
+
+                                            Column {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = "↳ ${sub.name}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 10.5.sp
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = "৳${subSpent.toInt()}/৳${subBudget.toInt()}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 10.5.sp
+                                                        ),
+                                                        color = barColor
+                                                    )
+                                                }
+
+                                                Spacer(modifier = Modifier.height(2.dp))
+
+                                                LinearProgressIndicator(
+                                                    progress = { subProgress },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(8.dp)
+                                                        .clip(RoundedCornerShape(4.dp)),
+                                                    color = barColor,
+                                                    trackColor = barColor.copy(alpha = 0.18f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Overflow deduction notice if any
+                            if (overflowFromPreviousDays > 0) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFE53935).copy(alpha = 0.12f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "⚠️ আগের দিনের অতিরিক্ত ৳ ${overflowFromPreviousDays.toInt()} আগেই আজকের বাজেটে খরচ হিসেবে ধরা হয়েছে",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = Color(0xFFD32F2F),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Watermark Overlay when budget is finished/exhausted
+                        if (isExhausted) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(Color.Red.copy(alpha = 0.08f))
+                                    .clip(RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    color = Color.Red.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFD32F2F).copy(alpha = 0.6f)),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = "🚫 বাজেট শেষ 🚫",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 18.sp,
+                                            letterSpacing = 1.sp
+                                        ),
+                                        color = Color(0xFFD32F2F),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
