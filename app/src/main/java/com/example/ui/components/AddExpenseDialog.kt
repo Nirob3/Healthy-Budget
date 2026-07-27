@@ -69,14 +69,19 @@ fun AddExpenseDialog(
     availableTags: List<String> = emptyList(),
     budgetCategories: List<BudgetCategory> = emptyList(),
     initialCategoryId: String? = null,
-    onOpenCalculator: () -> Unit,
+    onOpenCalculator: (String) -> Unit,
     onRemoveTagFromAvailable: (String) -> Unit = {},
     onSaveExpense: (amount: Double, note: String, date: LocalDate, tags: List<String>) -> Unit,
     onDismissRequest: () -> Unit
 ) {
-    val amountTextState = remember { mutableStateOf(initialAmount) }
-    var amountText by amountTextState
+    var amountText by remember(initialAmount) { mutableStateOf(initialAmount) }
     var noteText by remember { mutableStateOf(initialNote) }
+
+    androidx.compose.runtime.LaunchedEffect(initialAmount) {
+        if (initialAmount.isNotEmpty()) {
+            amountText = initialAmount
+        }
+    }
 
     // Selected category or subcategory state
     var selectedCategoryId by remember {
@@ -215,7 +220,7 @@ fun AddExpenseDialog(
 
                     // Open Calculator button
                     Surface(
-                        onClick = onOpenCalculator,
+                        onClick = { onOpenCalculator(amountText) },
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier

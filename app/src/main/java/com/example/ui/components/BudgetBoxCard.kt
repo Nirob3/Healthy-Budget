@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -157,20 +158,22 @@ fun BudgetBoxCard(
         pageCount = { pageCount }
     )
 
-    // Synchronize category filter when user swipes pages
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage < sortedMainCategories.size) {
-            val cat = sortedMainCategories[pagerState.currentPage]
-            if (cat.id != selectedCategoryId) {
-                onSelectCategory(cat.id)
+    // Synchronize category filter when user swipes pages and page settles
+    LaunchedEffect(pagerState, sortedMainCategories) {
+        snapshotFlow { pagerState.settledPage }.collect { settled ->
+            if (settled < sortedMainCategories.size) {
+                val cat = sortedMainCategories[settled]
+                if (cat.id != selectedCategoryId) {
+                    onSelectCategory(cat.id)
+                }
             }
         }
     }
 
     // Sync pager scroll if selected category changes externally
-    LaunchedEffect(selectedCategoryId) {
+    LaunchedEffect(selectedCategoryId, sortedMainCategories) {
         val index = sortedMainCategories.indexOfFirst { it.id == selectedCategoryId }
-        if (index >= 0 && index != pagerState.currentPage && index < pagerState.pageCount) {
+        if (index >= 0 && index != pagerState.settledPage && index < pagerState.pageCount && !pagerState.isScrollInProgress) {
             pagerState.animateScrollToPage(index)
         }
     }
@@ -184,11 +187,15 @@ fun BudgetBoxCard(
         ) { page ->
             if (page < sortedMainCategories.size) {
                 val cat = sortedMainCategories[page]
-                val catSpent = getSpentForMainCategory(cat, budgetCategories, monthlyExpenses)
+                val catSpent = remember(cat, budgetCategories, monthlyExpenses) {
+                    getSpentForMainCategory(cat, budgetCategories, monthlyExpenses)
+                }
+                val catTodaySpent = remember(cat, budgetCategories, monthlyExpenses) {
+                    getTodaySpentForMainCategory(cat, budgetCategories, monthlyExpenses)
+                }
                 val currentDisplayBudget = cat.amount
                 val isExhausted = currentDisplayBudget > 0 && catSpent >= currentDisplayBudget
                 val rawDailyBudget = if (lengthOfMonth > 0) currentDisplayBudget / lengthOfMonth else 0.0
-                val catTodaySpent = getTodaySpentForMainCategory(cat, budgetCategories, monthlyExpenses)
                 val effectiveTodaySpent = catTodaySpent + overflowFromPreviousDays
                 val remainingBudget = (currentDisplayBudget - catSpent).coerceAtLeast(0.0)
                 val dailyUsagePercentage = if (rawDailyBudget > 0) (effectiveTodaySpent / rawDailyBudget).coerceIn(0.0, 1.0).toFloat() else 1f
@@ -431,7 +438,9 @@ fun BudgetBoxCard(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         visibleSubCategories.forEach { sub ->
-                                            val subSpent = getSpentForSubCategory(sub, monthlyExpenses)
+                                            val subSpent = remember(sub, monthlyExpenses) {
+                                                getSpentForSubCategory(sub, monthlyExpenses)
+                                            }
                                             val subBudget = sub.amount
                                             val subProgress = if (subBudget > 0) (subSpent / subBudget).coerceIn(0.0, 1.0).toFloat() else 0f
                                             val barColor = parseColorSafely(sub.colorHex ?: "#4CAF50")

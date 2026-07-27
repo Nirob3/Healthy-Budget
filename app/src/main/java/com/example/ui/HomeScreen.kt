@@ -319,14 +319,18 @@ fun HomeScreen(
             selectedDate = selectedDate ?: LocalDate.now(),
             budgetCategories = budgetCategories,
             initialCategoryId = if (selectedCategoryId != "all") selectedCategoryId else null,
-            onOpenCalculator = {
+            onOpenCalculator = { currentAmt ->
+                viewModel.setCalculatorInitialValue(currentAmt)
                 calculatorTarget = "EXPENSE"
                 showCalculatorSheet = true
             },
             onSaveExpense = { amount, note, date, tags ->
                 viewModel.addExpense(amount, note, date, tags)
             },
-            onDismissRequest = { showAddDialog = false }
+            onDismissRequest = {
+                showAddDialog = false
+                initialAmountForDialog = ""
+            }
         )
     }
 
@@ -342,20 +346,24 @@ fun HomeScreen(
         }
 
         AddExpenseDialog(
-            initialAmount = initAmtStr,
+            initialAmount = if (initialAmountForDialog.isNotEmpty()) initialAmountForDialog else initAmtStr,
             initialNote = expenseToEdit.note,
             selectedDate = expDate,
             isEditing = true,
             budgetCategories = budgetCategories,
             initialCategoryId = if (selectedCategoryId != "all") selectedCategoryId else null,
-            onOpenCalculator = {
+            onOpenCalculator = { currentAmt ->
+                viewModel.setCalculatorInitialValue(currentAmt)
                 calculatorTarget = "EXPENSE"
                 showCalculatorSheet = true
             },
             onSaveExpense = { amount, note, date, tags ->
                 viewModel.updateExpense(expenseToEdit, amount, note, date)
             },
-            onDismissRequest = { editingExpense = null }
+            onDismissRequest = {
+                editingExpense = null
+                initialAmountForDialog = ""
+            }
         )
     }
 
@@ -367,11 +375,13 @@ fun HomeScreen(
             onRemoveCategory = { id -> viewModel.removeBudgetCategory(id) },
             onMoveCategoryUp = { id -> viewModel.moveBudgetCategoryUp(id) },
             onMoveCategoryDown = { id -> viewModel.moveBudgetCategoryDown(id) },
-            onOpenCalculatorForNew = {
+            onOpenCalculatorForNew = { currentAmt ->
+                viewModel.setCalculatorInitialValue(currentAmt)
                 calculatorTarget = "BUDGET_NEW"
                 showCalculatorSheet = true
             },
-            onOpenCalculatorForEdit = {
+            onOpenCalculatorForEdit = { currentAmt ->
+                viewModel.setCalculatorInitialValue(currentAmt)
                 calculatorTarget = "BUDGET_EDIT"
                 showCalculatorSheet = true
             },

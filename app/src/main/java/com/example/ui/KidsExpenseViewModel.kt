@@ -560,40 +560,106 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     // --- Calculator Engine ---
+    private var isJustCalculated = false
+
+    fun setCalculatorInitialValue(initial: String) {
+        val clean = initial.trim()
+        val num = clean.toDoubleOrNull()
+        if (num != null && num > 0) {
+            val formatted = if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
+            _calculatorState.value = CalculatorState(expression = formatted, result = formatted)
+            isJustCalculated = true
+        } else {
+            _calculatorState.value = CalculatorState(expression = "", result = "0")
+            isJustCalculated = false
+        }
+    }
+
     fun onCalculatorInput(token: String) {
         val current = _calculatorState.value
+        var expr = current.expression
+
         when (token) {
-            "AC" -> _calculatorState.value = CalculatorState()
+            "AC" -> {
+                isJustCalculated = false
+                _calculatorState.value = CalculatorState(expression = "", result = "0")
+            }
             "C" -> {
-                if (current.expression.isNotEmpty()) {
-                    val newExpr = current.expression.dropLast(1)
-                    _calculatorState.value = current.copy(
+                isJustCalculated = false
+                if (expr.isNotEmpty()) {
+                    val newExpr = expr.dropLast(1)
+                    val res = evaluateExpression(newExpr)
+                    _calculatorState.value = CalculatorState(
                         expression = newExpr,
-                        result = evaluateExpression(newExpr)
+                        result = if (newExpr.isEmpty()) "0" else res
                     )
                 }
             }
             "=" -> {
-                val res = evaluateExpression(current.expression)
-                _calculatorState.value = current.copy(
+                val res = evaluateExpression(expr)
+                isJustCalculated = true
+                _calculatorState.value = CalculatorState(
                     expression = res,
                     result = res
                 )
             }
-            else -> {
-                val newExpr = current.expression + token
+            "+", "-", "×", "÷" -> {
+                isJustCalculated = false
+                if (expr.isEmpty()) {
+                    if (token == "-") {
+                        expr = "-"
+                    }
+                } else if (expr.endsWith("+") || expr.endsWith("-") || expr.endsWith("×") || expr.endsWith("÷")) {
+                    expr = expr.dropLast(1) + token
+                } else {
+                    expr += token
+                }
+                val res = evaluateExpression(expr)
                 _calculatorState.value = current.copy(
-                    expression = newExpr,
-                    result = evaluateExpression(newExpr)
+                    expression = expr,
+                    result = if (res == "0" && expr.endsWith("-") && expr.length == 1) "0" else res
+                )
+            }
+            "." -> {
+                val lastOpIdx = expr.indexOfLast { it in listOf('+', '-', '×', '÷') }
+                val currentNum = if (lastOpIdx >= 0) expr.substring(lastOpIdx + 1) else expr
+                if (!currentNum.contains(".")) {
+                    if (isJustCalculated) {
+                        expr = "0."
+                        isJustCalculated = false
+                    } else if (currentNum.isEmpty()) {
+                        expr += "0."
+                    } else {
+                        expr += "."
+                    }
+                    val res = evaluateExpression(expr)
+                    _calculatorState.value = current.copy(
+                        expression = expr,
+                        result = res
+                    )
+                }
+            }
+            else -> { // Digits "0".."9"
+                if (isJustCalculated) {
+                    expr = token
+                    isJustCalculated = false
+                } else if (expr == "0") {
+                    expr = token
+                } else {
+                    expr += token
+                }
+                val res = evaluateExpression(expr)
+                _calculatorState.value = current.copy(
+                    expression = expr,
+                    result = res
                 )
             }
         }
     }
 
     private fun evaluateExpression(expr: String): String {
-        if (expr.isBlank()) return "0"
+        if (expr.isBlank() || expr == "-") return "0"
         try {
-            // Simple arithmetic parser for +, -, *, /
             val sanitized = expr.replace("×", "*").replace("÷", "/")
             val result = simpleEval(sanitized)
             return if (result % 1.0 == 0.0) {
@@ -602,32 +668,38 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
                 String.format(Locale.US, "%.2f", result)
             }
         } catch (e: Exception) {
-            return "..."
+            return "0"
         }
     }
 
     private fun simpleEval(expr: String): Double {
         var cleanExpr = expr.trim()
         if (cleanExpr.isEmpty()) return 0.0
-        
-        // Remove trailing operator if user is typing
-        if (cleanExpr.endsWith("+") || cleanExpr.endsWith("-") || cleanExpr.endsWith("*") || cleanExpr.endsWith("/")) {
-            cleanExpr = cleanExpr.dropLast(1)
+
+        while (cleanExpr.isNotEmpty() && (cleanExpr.endsWith("+") || cleanExpr.endsWith("-") || cleanExpr.endsWith("*") || cleanExpr.endsWith("/"))) {
+            cleanExpr = cleanExpr.dropLast(1).trim()
         }
         if (cleanExpr.isEmpty()) return 0.0
 
         val tokens = mutableListOf<String>()
         var numberBuffer = StringBuilder()
-        for (char in cleanExpr) {
-            if (char in listOf('+', '-', '*', '/')) {
-                if (numberBuffer.isNotEmpty()) {
-                    tokens.add(numberBuffer.toString())
-                    numberBuffer = StringBuilder()
+        var i = 0
+        while (i < cleanExpr.length) {
+            val ch = cleanExpr[i]
+            if (ch in listOf('+', '-', '*', '/')) {
+                if (ch == '-' && (tokens.isEmpty() || tokens.last() in listOf("+", "-", "*", "/")) && numberBuffer.isEmpty()) {
+                    numberBuffer.append(ch)
+                } else {
+                    if (numberBuffer.isNotEmpty()) {
+                        tokens.add(numberBuffer.toString())
+                        numberBuffer = StringBuilder()
+                    }
+                    tokens.add(ch.toString())
                 }
-                tokens.add(char.toString())
-            } else {
-                numberBuffer.append(char)
+            } else if (!ch.isWhitespace()) {
+                numberBuffer.append(ch)
             }
+            i++
         }
         if (numberBuffer.isNotEmpty()) {
             tokens.add(numberBuffer.toString())
@@ -635,14 +707,13 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
 
         if (tokens.isEmpty()) return 0.0
 
-        // Perform * and /
         val afterMultDiv = mutableListOf<String>()
         var idx = 0
         while (idx < tokens.size) {
             val token = tokens[idx]
             if (token == "*" || token == "/") {
                 if (afterMultDiv.isNotEmpty() && idx + 1 < tokens.size) {
-                    val prev = afterMultDiv.removeAt(afterMultDiv.size - 1).toDoubleOrNull() ?: 0.0
+                    val prev = afterMultDiv.removeAt(afterMultDiv.lastIndex).toDoubleOrNull() ?: 0.0
                     val next = tokens[idx + 1].toDoubleOrNull() ?: 1.0
                     val res = if (token == "*") prev * next else if (next != 0.0) prev / next else 0.0
                     afterMultDiv.add(res.toString())
@@ -654,14 +725,17 @@ class KidsExpenseViewModel(application: Application) : AndroidViewModel(applicat
             idx++
         }
 
-        // Perform + and -
-        var total = afterMultDiv.firstOrNull()?.toDoubleOrNull() ?: 0.0
+        if (afterMultDiv.isEmpty()) return 0.0
+
+        var total = afterMultDiv.first().toDoubleOrNull() ?: 0.0
         idx = 1
-        while (idx < afterMultDiv.size - 1) {
+        while (idx < afterMultDiv.size) {
             val op = afterMultDiv[idx]
-            val nextVal = afterMultDiv[idx + 1].toDoubleOrNull() ?: 0.0
-            if (op == "+") total += nextVal
-            if (op == "-") total -= nextVal
+            if (idx + 1 < afterMultDiv.size) {
+                val nextVal = afterMultDiv[idx + 1].toDoubleOrNull() ?: 0.0
+                if (op == "+") total += nextVal
+                if (op == "-") total -= nextVal
+            }
             idx += 2
         }
 

@@ -192,7 +192,16 @@ fun QuickCalculatorSheet(
             // "Use Value in Expense" button
             Button(
                 onClick = {
-                    onUseValue(calculatorState.result)
+                    val res = calculatorState.result
+                    val expr = calculatorState.expression
+                    val safeVal = if (res != "..." && res.toDoubleOrNull() != null && res.toDouble() > 0) {
+                        res
+                    } else if (expr != "..." && expr.toDoubleOrNull() != null && expr.toDouble() > 0) {
+                        expr
+                    } else {
+                        "0"
+                    }
+                    onUseValue(safeVal)
                     onDismissRequest()
                 },
                 modifier = Modifier

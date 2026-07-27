@@ -90,8 +90,8 @@ fun SetBudgetDialog(
     onRemoveCategory: (String) -> Unit,
     onMoveCategoryUp: (String) -> Unit = {},
     onMoveCategoryDown: (String) -> Unit = {},
-    onOpenCalculatorForNew: () -> Unit = {},
-    onOpenCalculatorForEdit: () -> Unit = {},
+    onOpenCalculatorForNew: (String) -> Unit = {},
+    onOpenCalculatorForEdit: (String) -> Unit = {},
     calculatedBudgetAmount: Double? = null,
     budgetCalcTarget: String? = null,
     onDismissRequest: () -> Unit
@@ -270,7 +270,7 @@ fun SetBudgetDialog(
                                         label = { Text("বাজেট পরিমাণ (৳)") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         trailingIcon = {
-                                            IconButton(onClick = onOpenCalculatorForEdit) {
+                                            IconButton(onClick = { onOpenCalculatorForEdit(editAmount) }) {
                                                 Icon(
                                                     imageVector = Icons.Default.Calculate,
                                                     contentDescription = "Calculator",
@@ -574,7 +574,7 @@ fun SetBudgetDialog(
                             placeholder = { Text("পরিমাণ ৳ (যেমন: ২০০)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             trailingIcon = {
-                                IconButton(onClick = onOpenCalculatorForNew) {
+                                IconButton(onClick = { onOpenCalculatorForNew(newCategoryAmount) }) {
                                     Icon(
                                         imageVector = Icons.Default.Calculate,
                                         contentDescription = "Calculator",
